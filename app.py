@@ -240,9 +240,8 @@ def dashboard():
     if "professor_id" not in session:
         return redirect("/")
     id_logado, nome_logado = session["professor_id"], session["professor_nome"]
-
     nome_professor = session.get("professor_nome", "Professor")
-    
+
     conn = obter_conexao()
     cursor = conn.cursor()
 
@@ -257,7 +256,7 @@ def dashboard():
         )
     else:
         cursor.execute("SELECT COUNT(*) AS total FROM alunos WHERE status = 'Ativo';")
-        
+
     res_alunos = cursor.fetchone()
     total_alunos = (
         res_alunos["total"]
@@ -265,10 +264,10 @@ def dashboard():
         else (res_alunos[0] if res_alunos else 0)
     )
 
-
     # 1. Garante a data e fuso horário oficial do Brasil (evita virar o dia às 21h)
     fuso_br = ZoneInfo("America/Sao_Paulo")
     agora_br = datetime.now(fuso_br)
+    hoje_iso = agora_br.strftime("%Y-%m-%d")
 
     dias_semana_pt = {
         0: "Segunda",
@@ -281,18 +280,35 @@ def dashboard():
     }
     dia_atual_pt = dias_semana_pt[agora_br.weekday()]
 
-    # 2. Busca usando LIKE com curinga (%) para casar tanto "Segunda" quanto "Segunda-feira", "Segunda-Feira", etc.
-    # E se a agenda tiver coluna de status/ativo, garante que conta apenas aulas ativas
+    # 2. Conta exatamente os horários de aula reais da tabela eventos_agenda para hoje
     if nome_logado in gestores_escola:
         cursor.execute(
-            "SELECT COUNT(*) AS total FROM agenda WHERE dia_semana ILIKE %s;",
-            (f"{dia_atual_pt}%",),
+            """
+            SELECT COUNT(DISTINCT id) AS total
+            FROM eventos_agenda
+            WHERE COALESCE(tipo_evento, 'Aula') NOT IN ('Bloqueio', 'Feriado')
+              AND (
+                  data_especifica = %s
+                  OR ((data_especifica IS NULL OR data_especifica = '') AND dia_semana ILIKE %s)
+              );
+            """,
+            (hoje_iso, f"{dia_atual_pt}%"),
         )
     else:
         cursor.execute(
-            "SELECT COUNT(*) AS total FROM agenda WHERE dia_semana ILIKE %s AND id_professor = %s;",
-            (f"{dia_atual_pt}%", id_logado),
+            """
+            SELECT COUNT(DISTINCT id) AS total
+            FROM eventos_agenda
+            WHERE id_professor = %s
+              AND COALESCE(tipo_evento, 'Aula') NOT IN ('Bloqueio', 'Feriado')
+              AND (
+                  data_especifica = %s
+                  OR ((data_especifica IS NULL OR data_especifica = '') AND dia_semana ILIKE %s)
+              );
+            """,
+            (id_logado, hoje_iso, f"{dia_atual_pt}%"),
         )
+
     res_aulas = cursor.fetchone()
     aulas_hoje = (
         res_aulas["total"]
@@ -302,12 +318,12 @@ def dashboard():
 
     cursor.close()
     conn.close()
-    
+
     meses_ano = [
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
         "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
     ]
-    competencia_atual = f"{meses_ano[datetime.now().month - 1]}/{datetime.now().year}"
+    competencia_atual = f"{meses_ano[agora_br.month - 1]}/{agora_br.year}"
 
     return render_template(
         "dashboard.html",
@@ -316,7 +332,6 @@ def dashboard():
         nome_professor=nome_professor,
         competencia=competencia_atual,
     )
-
 
 @app.route("/alunos", methods=["GET", "POST"])
 def alunos():
