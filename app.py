@@ -954,9 +954,8 @@ def financeiro():
             JOIN alunos al ON m.id_aluno = al.id 
             LEFT JOIN disciplinas d ON al.id_disciplina = d.id 
             LEFT JOIN professores p ON al.id_professor = p.id
-            WHERE m.competencia = %s AND al.id_professor = %s AND (al.status = 'Ativo' OR al.status IS NULL);
+            WHERE m.competencia = %s AND al.id_professor = %s;
         """, (competencia_atual, session["professor_id"]))
-
     dia_hoje = datetime.now().day
 
     total_recebido = 0.0
