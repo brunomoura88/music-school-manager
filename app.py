@@ -248,7 +248,7 @@ def dashboard():
     gestores_escola = ["Bruno Moura", "Bruno Mota", "Raphael Russowsky"]
     professores_restritos = ["Beatriz", "Guilherme", "Lauro", "Cassio"]
 
-    # Conta apenas alunos ATIVOS no dashboard
+    # 1. Conta apenas alunos ATIVOS no dashboard
     if nome_logado in professores_restritos:
         cursor.execute(
             "SELECT COUNT(*) AS total FROM alunos WHERE id_professor = %s AND status = 'Ativo';",
@@ -264,60 +264,68 @@ def dashboard():
         else (res_alunos[0] if res_alunos else 0)
     )
 
-    # 1. Garante a data e fuso horário oficial do Brasil
+    # 2. Data oficial de hoje no Brasil
     fuso_br = ZoneInfo("America/Sao_Paulo")
     agora_br = datetime.now(fuso_br)
-    hoje_iso = agora_br.strftime("%Y-%m-%d")
+    hoje_dt = agora_br.date()
 
-    dias_semana_pt = {
-        0: "segunda",
-        1: "terca",
-        2: "quarta",
-        3: "quinta",
-        4: "sexta",
-        5: "sabado",
-        6: "domingo",
-    }
-    dia_atual_norm = dias_semana_pt[agora_br.weekday()]
-
-    def normalizar_dia(txt):
-        if not txt:
-            return ""
-        t = str(txt).lower().strip()
-        for a, b in [("ç", "c"), ("á", "a"), ("à", "a"), ("ã", "a"), ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"), ("ô", "o"), ("ú", "u")]:
-            t = t.replace(a, b)
-        return t
-
-    # 2. Conta as aulas reais de hoje na eventos_agenda com proteção contra erros de tipo
+    # 3. Conta as aulas de hoje usando a MESMA lógica da /api/eventos
     aulas_hoje = 0
     try:
-        cursor.execute("SELECT * FROM eventos_agenda;")
-        colunas = [desc[0] for desc in cursor.description] if cursor.description else []
-        registros = cursor.fetchall()
+        if nome_logado in gestores_escola:
+            cursor.execute(
+                """
+                SELECT id, tipo_evento, data_evento, recorrencia
+                FROM eventos_agenda
+                WHERE data_evento = %s OR recorrencia != 'Nenhuma';
+                """,
+                (hoje_dt,),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT id, tipo_evento, data_evento, recorrencia
+                FROM eventos_agenda
+                WHERE id_professor = %s AND (data_evento = %s OR recorrencia != 'Nenhuma');
+                """,
+                (id_logado, hoje_dt),
+            )
 
-        for r in registros:
-            ev = r if isinstance(r, dict) else dict(zip(colunas, r))
-
-            # Filtra por professor se não for gestor
-            if nome_logado not in gestores_escola:
-                if str(ev.get("id_professor")) != str(id_logado):
-                    continue
+        for row in cursor.fetchall():
+            if isinstance(row, dict) or hasattr(row, "get"):
+                tipo = row.get("tipo_evento")
+                dt = row.get("data_evento")
+                rec = row.get("recorrencia")
+            else:
+                tipo, dt, rec = row[1], row[2], row[3]
 
             # Ignora Bloqueios e Feriados
-            tipo = str(ev.get("tipo_evento") or ev.get("tipo") or "Aula").strip().lower()
-            if tipo in ("bloqueio", "feriado"):
+            if tipo in ("Bloqueio", "Feriado"):
                 continue
 
-            # Verifica data específica ou dia da semana recorrente
-            data_esp = ev.get("data_especifica") or ev.get("data_evento")
-            data_esp_str = str(data_esp).strip()[:10] if data_esp else ""
+            if not dt:
+                continue
 
-            if data_esp_str and data_esp_str.lower() != "none":
-                if data_esp_str == hoje_iso:
+            dt_original = (
+                dt
+                if (hasattr(dt, "weekday") and not isinstance(dt, datetime))
+                else (
+                    dt.date()
+                    if isinstance(dt, datetime)
+                    else datetime.strptime(str(dt).split(" ")[0], "%Y-%m-%d").date()
+                )
+            )
+
+            if rec == "Semanal":
+                if hoje_dt.weekday() == dt_original.weekday():
                     aulas_hoje += 1
+            elif rec == "Quinzenal_Sim_Nao":
+                if hoje_dt.weekday() == dt_original.weekday():
+                    semanas_passadas = (hoje_dt - dt_original).days // 7
+                    if semanas_passadas % 2 == 0:
+                        aulas_hoje += 1
             else:
-                dia_ev = normalizar_dia(ev.get("dia_semana"))
-                if dia_ev.startswith(dia_atual_norm):
+                if dt_original == hoje_dt:
                     aulas_hoje += 1
     except Exception as e:
         print(f"Erro ao contar aulas de hoje no dashboard: {e}")
