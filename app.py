@@ -546,10 +546,20 @@ def editar_aluno(id):
                 id,
             ),
         )
+
+        # Se o aluno passou para Pré-cadastro ou Inativo, cancela cobranças pendentes do mês atual
+        if status != "Ativo":
+            mes_atual = datetime.now().strftime("%m/%Y")
+            cursor.execute(
+                "DELETE FROM mensalidades WHERE id_aluno = %s AND competencia = %s AND status != 'Pago';",
+                (id, mes_atual),
+            )
+
         conn.commit()
         cursor.close()
         conn.close()
         return redirect("/alunos")
+
     cursor.execute(
         "SELECT id, nome, cpf_rg, endereco, vencimento_mensalidade, valor_mensalidade, id_disciplina, id_professor, telefone, status FROM alunos WHERE id=%s;",
         (id,),
@@ -604,7 +614,6 @@ def editar_aluno(id):
         disciplinas=disciplinas_lista,
         professores=professores_lista,
     )
-
 
 @app.route("/agenda_antiga", methods=["GET", "POST"])
 def agenda_antiga():
