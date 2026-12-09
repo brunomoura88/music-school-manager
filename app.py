@@ -467,16 +467,51 @@ def contrato(id):
     cursor.close(); conn.close()
     return render_template("contrato.html", aluno=aluno)
 
-
 @app.route("/excluir_aluno/<int:id>")
 def excluir_aluno(id):
+    if "professor_id" not in session:
+        return redirect("/")
     conn = obter_conexao()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM alunos WHERE id = %s;", (id,))
-    conn.commit()
-    conn.close()
-    return redirect("/alunos")
+    try:
+        # 1. Marca o aluno como Inativo em vez de apagar (preserva o histórico financeiro)
+        cursor.execute("UPDATE alunos SET status = 'Inativo' WHERE id = %s;", (id,))
 
+        # 2. Remove o aluno da agenda antiga
+        cursor.execute("DELETE FROM agenda WHERE id_aluno = %s;", (id,))
+
+        # 3. Remove o aluno dos eventos recorrentes na agenda nova
+        cursor.execute("SELECT id_evento FROM evento_alunos WHERE id_aluno = %s;", (id,))
+        eventos_vinc = cursor.fetchall()
+        cursor.execute("DELETE FROM evento_alunos WHERE id_aluno = %s;", (id,))
+
+        # Se algum evento ficou sem nenhum aluno vinculado, libera o horário da sala
+        for ev in eventos_vinc:
+            ev_id = ev["id_evento"] if isinstance(ev, dict) or hasattr(ev, "get") else ev[0]
+            cursor.execute("SELECT COUNT(*) AS total FROM evento_alunos WHERE id_evento = %s;", (ev_id,))
+            res_cnt = cursor.fetchone()
+            total_restante = res_cnt["total"] if isinstance(res_cnt, dict) else res_cnt[0]
+            if total_restante == 0:
+                cursor.execute(
+                    "DELETE FROM eventos_agenda WHERE id = %s AND tipo_evento NOT IN ('Bloqueio', 'Feriado');",
+                    (ev_id,)
+                )
+
+        # 4. Remove apenas mensalidades PENDENTES do mês atual (mantém meses passados e pagos)
+        mes_atual = datetime.now().strftime("%m/%Y")
+        cursor.execute(
+            "DELETE FROM mensalidades WHERE id_aluno = %s AND competencia = %s AND status != 'Pago';",
+            (id, mes_atual)
+        )
+
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f"Erro ao inativar aluno {id}: {e}")
+    finally:
+        cursor.close()
+        conn.close()
+    return redirect("/alunos")
 
 @app.route("/aluno/editar/<int:id>", methods=["GET", "POST"])
 def editar_aluno(id):
