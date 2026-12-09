@@ -264,57 +264,63 @@ def dashboard():
         else (res_alunos[0] if res_alunos else 0)
     )
 
-    # 1. Garante a data e fuso horário oficial do Brasil (evita virar o dia às 21h)
+    # 1. Garante a data e fuso horário oficial do Brasil
     fuso_br = ZoneInfo("America/Sao_Paulo")
     agora_br = datetime.now(fuso_br)
     hoje_iso = agora_br.strftime("%Y-%m-%d")
 
     dias_semana_pt = {
-        0: "Segunda",
-        1: "Terça",
-        2: "Quarta",
-        3: "Quinta",
-        4: "Sexta",
-        5: "Sábado",
-        6: "Domingo",
+        0: "segunda",
+        1: "terca",
+        2: "quarta",
+        3: "quinta",
+        4: "sexta",
+        5: "sabado",
+        6: "domingo",
     }
-    dia_atual_pt = dias_semana_pt[agora_br.weekday()]
+    dia_atual_norm = dias_semana_pt[agora_br.weekday()]
 
-    # 2. Conta exatamente os horários de aula reais da tabela eventos_agenda para hoje
-    if nome_logado in gestores_escola:
-        cursor.execute(
-            """
-            SELECT COUNT(DISTINCT id) AS total
-            FROM eventos_agenda
-            WHERE COALESCE(tipo_evento, 'Aula') NOT IN ('Bloqueio', 'Feriado')
-              AND (
-                  data_especifica = %s
-                  OR ((data_especifica IS NULL OR data_especifica = '') AND dia_semana ILIKE %s)
-              );
-            """,
-            (hoje_iso, f"{dia_atual_pt}%"),
-        )
-    else:
-        cursor.execute(
-            """
-            SELECT COUNT(DISTINCT id) AS total
-            FROM eventos_agenda
-            WHERE id_professor = %s
-              AND COALESCE(tipo_evento, 'Aula') NOT IN ('Bloqueio', 'Feriado')
-              AND (
-                  data_especifica = %s
-                  OR ((data_especifica IS NULL OR data_especifica = '') AND dia_semana ILIKE %s)
-              );
-            """,
-            (id_logado, hoje_iso, f"{dia_atual_pt}%"),
-        )
+    def normalizar_dia(txt):
+        if not txt:
+            return ""
+        t = str(txt).lower().strip()
+        for a, b in [("ç", "c"), ("á", "a"), ("à", "a"), ("ã", "a"), ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"), ("ô", "o"), ("ú", "u")]:
+            t = t.replace(a, b)
+        return t
 
-    res_aulas = cursor.fetchone()
-    aulas_hoje = (
-        res_aulas["total"]
-        if isinstance(res_aulas, dict)
-        else (res_aulas[0] if res_aulas else 0)
-    )
+    # 2. Conta as aulas reais de hoje na eventos_agenda com proteção contra erros de tipo
+    aulas_hoje = 0
+    try:
+        cursor.execute("SELECT * FROM eventos_agenda;")
+        colunas = [desc[0] for desc in cursor.description] if cursor.description else []
+        registros = cursor.fetchall()
+
+        for r in registros:
+            ev = r if isinstance(r, dict) else dict(zip(colunas, r))
+
+            # Filtra por professor se não for gestor
+            if nome_logado not in gestores_escola:
+                if str(ev.get("id_professor")) != str(id_logado):
+                    continue
+
+            # Ignora Bloqueios e Feriados
+            tipo = str(ev.get("tipo_evento") or ev.get("tipo") or "Aula").strip().lower()
+            if tipo in ("bloqueio", "feriado"):
+                continue
+
+            # Verifica data específica ou dia da semana recorrente
+            data_esp = ev.get("data_especifica") or ev.get("data_evento")
+            data_esp_str = str(data_esp).strip()[:10] if data_esp else ""
+
+            if data_esp_str and data_esp_str.lower() != "none":
+                if data_esp_str == hoje_iso:
+                    aulas_hoje += 1
+            else:
+                dia_ev = normalizar_dia(ev.get("dia_semana"))
+                if dia_ev.startswith(dia_atual_norm):
+                    aulas_hoje += 1
+    except Exception as e:
+        print(f"Erro ao contar aulas de hoje no dashboard: {e}")
 
     cursor.close()
     conn.close()
@@ -332,7 +338,6 @@ def dashboard():
         nome_professor=nome_professor,
         competencia=competencia_atual,
     )
-
 @app.route("/alunos", methods=["GET", "POST"])
 def alunos():
     if "professor_id" not in session:
